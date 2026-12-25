@@ -1,0 +1,79 @@
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Ignored while hpa.enabled is true. Switching the autoscaler on for a running
+# release drops to one pod until it acts for the first time.
+replicaCount: 2
+
+hpa:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 60
+
+# Replaces the arguments of the image, not its entrypoint.
+args: []
+
+env: {}
+#  LOG_LEVEL: info
+envFromSecret: {}
+#  DATABASE_URL: secret-name/key
+
+service:
+  type: ClusterIP
+  # Port of the Service.
+  port: 8080
+  # Port the program listens on. Same as port if empty.
+  targetPort: null
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# GOMEMLIMIT is set to this share of resources.limits.memory. The garbage
+# collector then works harder near the limit instead of being killed at it.
+# Null leaves it out. The CPU side needs no setting: since Go 1.25 the runtime
+# reads the CPU limit by itself.
+gomemlimitPercent: 90
+
+# After a pod is told to stop, traffic still arrives until every node has heard
+# of it. That long the pod keeps running before it gets SIGTERM.
+shutdownDelaySeconds: 5
+# Then the program has this long to finish (http.Server.Shutdown).
+shutdownTimeoutSeconds: 30
+
+# The port is filled in if you leave it out. Null switches a probe off.
+livenessProbe:
+  httpGet:
+    path: /healthz
+readinessProbe:
+  httpGet:
+    path: /healthz
+startupProbe: null
+
+# 65532 is "nonroot" in the distroless images. It works for any static binary.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+# The root file system is read-only; a program that writes needs a volume.
+volumes: []
+volumeMounts: []
+
+fullnameOverride: ""
+# Name of an existing account. Without it the pods get no API token.
+serviceAccountName: ""
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

@@ -1,0 +1,76 @@
+{{- $port := .Values.service.targetPort | default .Values.service.port | int }}
+{{- $env := include "common.env" . | trim }}
+{{- $memory := (.Values.resources.limits | default dict).memory }}
+{{- if and $memory .Values.gomemlimitPercent (not (hasKey .Values.env "GOMEMLIMIT")) }}
+{{- $bytes := div (mul (include "common.bytes" $memory) (int .Values.gomemlimitPercent)) 100 }}
+{{- $env = printf "- name: GOMEMLIMIT\n  value: %q\n%s" (toString $bytes) $env | trim }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "common.fullname" . }}
+  labels:
+    {{- include "common.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.hpa.enabled }}
+  replicas: {{ int .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "common.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.podLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "common.podSettings" . | trim | nindent 6 }}
+      terminationGracePeriodSeconds: {{ add .Values.shutdownDelaySeconds .Values.shutdownTimeoutSeconds }}
+      containers:
+        - name: app
+          image: {{ include "common.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $env }}
+          env:
+            {{- . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          {{- range $probe := list "livenessProbe" "readinessProbe" "startupProbe" }}
+          {{- with get $.Values $probe }}
+          {{- $spec := deepCopy . }}
+          {{- if and (hasKey $spec "httpGet") (not $spec.httpGet.port) }}
+          {{- $_ := set $spec.httpGet "port" "http" }}
+          {{- end }}
+          {{ $probe }}:
+            {{- toYaml $spec | nindent 12 }}
+          {{- end }}
+          {{- end }}
+          # Done by the kubelet: a distroless image has no shell to sleep in.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ int .Values.shutdownDelaySeconds }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.volumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.volumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

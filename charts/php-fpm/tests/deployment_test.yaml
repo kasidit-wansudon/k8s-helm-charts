@@ -1,0 +1,70 @@
+suite: pod of the PHP application
+templates: [deployment.yaml, configmap.yaml]
+set:
+  image: { repository: registry.example.com/app, tag: "1.0.0" }
+tests:
+  - it: gives every accepted request the time to finish
+    template: deployment.yaml
+    set:
+      requestTimeoutSeconds: 120
+      shutdownDelaySeconds: 10
+    asserts:
+      # nginx stops first and PHP-FPM two seconds later. Then a request may
+      # still take 120 seconds, and five are left.
+      - equal: { path: "spec.template.spec.containers[?(@.name=='nginx')].lifecycle.preStop.sleep.seconds", value: 10 }
+      - equal: { path: "spec.template.spec.containers[?(@.name=='app')].lifecycle.preStop.sleep.seconds", value: 12 }
+      - equal: { path: spec.template.spec.terminationGracePeriodSeconds, value: 137 }
+  - it: leaves the number of pods to the autoscaler
+    template: deployment.yaml
+    set:
+      hpa.enabled: true
+    asserts:
+      - notExists: { path: spec.replicas }
+  - it: sets the number of pods without one
+    template: deployment.yaml
+    set:
+      replicaCount: 0
+    asserts:
+      - equal: { path: spec.replicas, value: 0 }
+  - it: writes values as you wrote them and references secrets
+    template: deployment.yaml
+    set:
+      env: { MAX_UPLOAD: 1000000, RATIO: 0.25, DEBUG: false }
+      envFromSecret: { DB_PASSWORD: mysql-secret/password }
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - { name: DEBUG, value: "false" }
+            - { name: MAX_UPLOAD, value: "1000000" }
+            - { name: RATIO, value: "0.25" }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: mysql-secret, key: password } } }
+  - it: refuses a variable from two sources
+    template: deployment.yaml
+    set:
+      env: { APP_KEY: plain }
+      envFromSecret: { APP_KEY: laravel-secret/app-key }
+    asserts:
+      - failedTemplate: { errorMessage: APP_KEY is set in env and in envFromSecret }
+  - it: refuses a secret without key
+    template: deployment.yaml
+    set:
+      envFromSecret: { APP_KEY: laravel-secret/ }
+    asserts:
+      - failedTemplate: { errorPattern: "envFromSecret.APP_KEY must be secret-name/key" }
+  - it: starts new pods when the configuration changes
+    template: deployment.yaml
+    asserts:
+      - matchRegex: { path: "spec.template.metadata.annotations['checksum/config']", pattern: "^[0-9a-f]{64}$" }
+  - it: keeps the selector free of everything that changes
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value: { app.kubernetes.io/name: php-fpm, app.kubernetes.io/instance: RELEASE-NAME }
+  - it: wants an image tag
+    template: deployment.yaml
+    set:
+      image.tag: ""
+    asserts:
+      - failedTemplate: { errorPattern: "image.tag is required" }

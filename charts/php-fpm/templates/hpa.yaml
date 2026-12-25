@@ -1,0 +1,1 @@
+{{- include "common.hpa" (dict "root" . "container" "app" "resources" .Values.resources) }}

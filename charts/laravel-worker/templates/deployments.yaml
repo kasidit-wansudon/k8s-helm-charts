@@ -1,0 +1,69 @@
+{{- $seen := dict }}
+{{- range $queue := .Values.queues | default (list dict) }}
+{{- $command := $.Values.command }}
+{{- $name := include "common.fullname" $ }}
+{{- $slug := "" }}
+{{- if $queue.name }}
+{{- if or (not (has "queue:work" $command)) (contains "--queue" (join " " $command)) }}
+{{- fail "with queues, command must contain queue:work as an item of its own and no --queue: the chart adds it" }}
+{{- end }}
+{{- $slug = include "laravel-worker.slug" $queue.name }}
+{{- if hasKey $seen $slug }}
+{{- fail (printf "queues %q and %q would both become the deployment %q" (get $seen $slug) $queue.name $slug) }}
+{{- end }}
+{{- $_ := set $seen $slug $queue.name }}
+{{- $command = append $command (printf "--queue=%s" $queue.name) }}
+{{- $name = printf "%s-%s" ($name | trunc (sub 62 (len $slug) | int) | trimSuffix "-") $slug }}
+{{- end }}
+{{- $command = concat $command ($queue.args | default list) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "common.labels" $ | nindent 4 }}
+spec:
+  # Not "default": that would turn 0, a paused queue, into replicaCount.
+  replicas: {{ hasKey $queue "replicas" | ternary $queue.replicas $.Values.replicaCount | int }}
+  selector:
+    matchLabels:
+      {{- include "common.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $slug | default "worker" }}
+  template:
+    metadata:
+      labels:
+        {{- include "common.podLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $slug | default "worker" }}
+      {{- with $.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "common.podSettings" $ | trim | nindent 6 }}
+      terminationGracePeriodSeconds: {{ include "laravel-worker.gracePeriod" (dict "root" $ "command" $command) }}
+      containers:
+        - name: worker
+          image: {{ include "common.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command:
+            {{- toYaml $command | nindent 12 }}
+          {{- with include "common.env" $ | trim }}
+          env:
+            {{- . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml ($queue.resources | default $.Values.resources) | nindent 12 }}
+          {{- with $.Values.volumeMounts }}
+          volumeMounts:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with $.Values.volumes }}
+      volumes:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

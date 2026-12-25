@@ -1,0 +1,122 @@
+# Your application on top of an official php:8.x-fpm image (8.0 or newer). The document root is
+# expected in the image, nothing is mounted over it.
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Ignored while hpa.enabled is true. Switching the autoscaler on for a running
+# release drops to one pod until it acts for the first time.
+replicaCount: 2
+
+hpa:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+env: {}
+#  APP_ENV: production
+envFromSecret: {}
+#  DB_PASSWORD: secret-name/key
+
+# Directory in the image that nginx serves; index.php is the front controller.
+documentRoot: /var/www/html/public
+
+# The longest a request may take. nginx, PHP-FPM and the shutdown of the pod all
+# use this number: a request that is accepted is also finished.
+requestTimeoutSeconds: 60
+
+# After a pod is told to stop, traffic still arrives until every node has heard
+# of it. That long the pod keeps serving.
+shutdownDelaySeconds: 5
+
+fpm:
+  # What one PHP process needs. The number of processes is the memory limit
+  # (less 64Mi for the master process and opcache) divided by this.
+  workerMemory: 64Mi
+  # Set it to skip the calculation.
+  maxChildren: null
+  # A process is replaced after this many requests, against slow memory leaks.
+  maxRequests: 500
+  # Must sort after the files of the image in php-fpm.d.
+  configPath: /usr/local/etc/php-fpm.d/zzz-chart.conf
+
+# The php container.
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+nginx:
+  image:
+    repository: nginxinc/nginx-unprivileged
+    tag: 1.30.6-alpine
+    pullPolicy: IfNotPresent
+  port: 8080
+  maxBodySize: 20m
+  # Replaces the whole server block. It must listen on nginx.port and pass PHP
+  # to 127.0.0.1:9000.
+  config: ""
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+# Port 8081 is for the kubelet only, the Service does not publish it.
+#   /livez   the PHP-FPM master answers, also while every process is busy
+#   /readyz  a free PHP process answers
+# An overloaded pod gets no new requests, but it is not restarted. You can point
+# the readinessProbe at a page of your application (port 8080); leave the
+# livenessProbe alone, or a slow database restarts all your pods.
+livenessProbe:
+  httpGet:
+    path: /livez
+    port: 8081
+  periodSeconds: 10
+  timeoutSeconds: 3
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: 8081
+  periodSeconds: 5
+  timeoutSeconds: 3
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #  - shop.example.com
+  # Secret with the certificate for all hosts.
+  tlsSecret: ""
+
+# 33 is www-data in the Debian images; the alpine images use 82.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 33
+  runAsGroup: 33
+  fsGroup: 33
+  seccompProfile:
+    type: RuntimeDefault
+
+# For example a volume for Laravel's storage directory.
+volumes: []
+volumeMounts: []
+
+fullnameOverride: ""
+# Name of an existing account. Without it the pods get no API token.
+serviceAccountName: ""
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

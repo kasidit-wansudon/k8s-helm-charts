@@ -1,0 +1,75 @@
+suite: autoscaler, disruption budget, service, ingress
+templates: [hpa.yaml, pdb.yaml, service.yaml, ingress.yaml]
+set:
+  image: { repository: registry.example.com/app, tag: "1.0.0" }
+tests:
+  - it: scales on the php container alone
+    template: hpa.yaml
+    set:
+      hpa.enabled: true
+    asserts:
+      - equal: { path: "spec.metrics[0].containerResource.container", value: app }
+      - equal: { path: "spec.metrics[0].containerResource.target.averageUtilization", value: 70 }
+  - it: refuses an autoscaler that could never act
+    template: hpa.yaml
+    set:
+      hpa.enabled: true
+      resources: { requests: { cpu: null } }
+    asserts:
+      - failedTemplate: { errorPattern: "hpa needs resources.requests.cpu" }
+  - it: accepts a CPU limit instead, Kubernetes takes it as the request
+    template: hpa.yaml
+    set:
+      hpa.enabled: true
+      resources: { requests: { cpu: null }, limits: { cpu: "1" } }
+    asserts:
+      - hasDocuments: { count: 1 }
+  - it: refuses a minimum above the maximum
+    template: hpa.yaml
+    set:
+      hpa: { enabled: true, minReplicas: 11 }
+    asserts:
+      - failedTemplate: { errorMessage: hpa.minReplicas (11) is above hpa.maxReplicas (10) }
+  - it: has a budget for two pods
+    template: pdb.yaml
+    asserts:
+      - equal: { path: spec.maxUnavailable, value: 1 }
+  - it: has none for a single pod
+    template: pdb.yaml
+    set:
+      replicaCount: 1
+    asserts:
+      - hasDocuments: { count: 0 }
+  - it: asks the autoscaler for the number of pods, not replicaCount
+    template: pdb.yaml
+    set:
+      replicaCount: 5
+      hpa: { enabled: true, minReplicas: 1 }
+    asserts:
+      - hasDocuments: { count: 0 }
+  - it: routes every host to the service and covers all with the certificate
+    template: ingress.yaml
+    set:
+      ingress: { enabled: true, className: nginx, hosts: [a.example.com, b.example.com], tlsSecret: tls }
+    asserts:
+      - lengthEqual: { path: spec.rules, count: 2 }
+      - equal: { path: "spec.rules[1].http.paths[0].backend.service", value: { name: RELEASE-NAME-php-fpm, port: { name: http } } }
+      - equal: { path: "spec.tls[0].hosts", value: [a.example.com, b.example.com] }
+  - it: refuses an ingress for every name
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+    asserts:
+      - failedTemplate: { errorPattern: "ingress.hosts is empty" }
+  - it: refuses a misspelled value instead of ignoring it
+    template: service.yaml
+    set:
+      hpa.maxReplica: 20
+    asserts:
+      - failedTemplate: { errorPattern: "maxReplica" }
+  - it: refuses a port that is taken inside the pod
+    template: service.yaml
+    set:
+      nginx.port: 9000
+    asserts:
+      - failedTemplate: { errorPattern: "nginx/port" }

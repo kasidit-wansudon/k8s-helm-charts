@@ -1,0 +1,23 @@
+# charts/laravel-worker, with the same image as laravel-app-values.yaml
+image:
+  repository: registry.example.com/shop/app
+  tag: "1.0.0"
+
+command: ["php", "artisan", "queue:work", "--tries=3", "--timeout=90", "--max-time=3600"]
+
+queues:
+  - name: high
+    replicas: 2
+  - name: default
+    replicas: 2
+  - name: exports
+    replicas: 1
+    args: ["--timeout=900"] # may take 15 minutes, so it also gets that long to stop
+
+env:
+  APP_ENV: production
+  QUEUE_CONNECTION: redis
+  REDIS_HOST: redis.example.internal
+
+envFromSecret:
+  APP_KEY: laravel-secret/app-key

@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "common.fullname" . }}
+  labels:
+    {{- include "common.labels" . | nindent 4 }}
+data:
+  fpm.conf: |
+    [global]
+    ; Without this a stop kills the PHP processes in the middle of a request.
+    process_control_timeout = {{ .Values.requestTimeoutSeconds }}s
+
+    [www]
+    listen = 127.0.0.1:9000
+    pm = static
+    pm.max_children = {{ include "php-fpm.maxChildren" . }}
+    pm.max_requests = {{ int .Values.fpm.maxRequests }}
+    request_terminate_timeout = {{ .Values.requestTimeoutSeconds }}s
+    ; Answered by the processes that also run the application ...
+    ping.path = /fpm-ping
+    ; ... and this one apart from them, even when they are all busy.
+    pm.status_path = /fpm-status
+    pm.status_listen = 127.0.0.1:9001
+    clear_env = no
+
+  nginx.conf: |
+    # "auto" would start one worker per core of the node, not of the pod.
+    worker_processes 2;
+    worker_shutdown_timeout {{ .Values.requestTimeoutSeconds }}s;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+
+    events {
+        worker_connections 1024;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+        access_log /dev/stdout combined;
+        sendfile on;
+        client_body_temp_path /tmp/client_body;
+        fastcgi_temp_path /tmp/fastcgi;
+        proxy_temp_path /tmp/proxy;
+        uwsgi_temp_path /tmp/uwsgi;
+        scgi_temp_path /tmp/scgi;
+        include /etc/nginx/conf.d/*.conf;
+    }
+
+  site.conf: |
+    {{- .Values.nginx.config | default (include "php-fpm.server" .) | nindent 4 }}
+
+  probes.conf: |
+    server {
+        listen 8081;
+        access_log off;
+
+        location = /livez {
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_NAME /fpm-status;
+            fastcgi_param SCRIPT_FILENAME /fpm-status;
+            fastcgi_param QUERY_STRING "";
+            fastcgi_pass 127.0.0.1:9001;
+        }
+        location = /readyz {
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_NAME /fpm-ping;
+            fastcgi_param SCRIPT_FILENAME /fpm-ping;
+            fastcgi_param QUERY_STRING "";
+            fastcgi_pass 127.0.0.1:9000;
+        }
+        location / {
+            return 404;
+        }
+    }

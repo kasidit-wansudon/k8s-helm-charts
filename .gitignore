@@ -1,7 +1,7 @@
-*.env
-.env*
-*.tfstate
-*.tfstate.backup
-.terraform/
-__pycache__/
-*.log
+# built by "make deps" from charts/common
+charts/*/charts/
+*.tgz
+.kube/
+
+# template helpers, in case a global ignore file hides names with "_"
+!_*.tpl

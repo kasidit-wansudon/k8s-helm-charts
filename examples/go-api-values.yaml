@@ -1,0 +1,24 @@
+# charts/go-microservice
+image:
+  repository: registry.example.com/shop/api
+  tag: "1.0.0"
+
+service:
+  port: 8080
+
+envFromSecret:
+  DATABASE_URL: api-secret/database-url
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi # GOMEMLIMIT becomes 90% of it

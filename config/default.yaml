@@ -1,3 +1,0 @@
-# Default configuration for k8s-helm-charts
-version: "1.0"
-environment: development

@@ -1,0 +1,56 @@
+# The image of the Laravel application, with the pcntl extension: without it a
+# worker does not notice that it should stop.
+image:
+  repository: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# As a list, not as "sh -c ...": a shell would swallow the stop signal.
+command: ["php", "artisan", "queue:work", "--tries=3", "--timeout=90", "--max-time=3600"]
+
+# One deployment per entry, started with --queue=<name>. Without entries there is
+# one deployment for the default queue of the connection.
+#   name      queue name, or several in order of priority: "high,default"
+#   replicas  instead of replicaCount
+#   args      added to command; a second --timeout replaces the first
+#   resources instead of resources
+queues: []
+replicaCount: 1
+
+# How long a worker that was told to stop may go on with its current job. Null:
+# the --timeout of its command plus ten seconds. A shorter time is refused,
+# because Kubernetes would kill the job half done.
+terminationGracePeriodSeconds: null
+
+env: {}
+#  QUEUE_CONNECTION: redis
+envFromSecret: {}
+#  APP_KEY: secret-name/key
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+# 33 is www-data in the Debian images; the alpine images use 82.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 33
+  runAsGroup: 33
+  fsGroup: 33
+  seccompProfile:
+    type: RuntimeDefault
+
+volumes: []
+volumeMounts: []
+
+fullnameOverride: ""
+# Name of an existing account. Without it the pods get no API token.
+serviceAccountName: ""
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

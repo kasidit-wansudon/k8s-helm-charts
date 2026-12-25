@@ -1,0 +1,52 @@
+suite: PHP-FPM and nginx configuration
+templates: [configmap.yaml]
+set:
+  image: { repository: registry.example.com/app, tag: "1.0.0" }
+tests:
+  - it: derives the number of processes from the memory limit
+    set:
+      resources.limits.memory: 1Gi
+      fpm.workerMemory: 50M
+    asserts:
+      # (1073741824 - 67108864) / 50000000 = 20.1
+      - matchRegex: { path: "data['fpm.conf']", pattern: "pm.max_children = 20\n" }
+  - it: reads a limit that is a plain number of bytes
+    set:
+      resources.limits.memory: 536870912
+    asserts:
+      - matchRegex: { path: "data['fpm.conf']", pattern: "pm.max_children = 7\n" }
+  - it: prefers a number you set, also without a limit
+    set:
+      fpm.maxChildren: 3
+      resources.limits: null
+    asserts:
+      - matchRegex: { path: "data['fpm.conf']", pattern: "pm.max_children = 3\n" }
+  - it: refuses a limit too small for one process
+    set:
+      resources.limits.memory: 100Mi
+    asserts:
+      - failedTemplate: { errorMessage: resources.limits.memory 100Mi leaves no room for a PHP process of 64Mi }
+  - it: refuses to guess without limit and number
+    set:
+      resources.limits: null
+    asserts:
+      - failedTemplate: { errorPattern: "set resources.limits.memory or fpm.maxChildren" }
+  - it: refuses 512MB, which is no Kubernetes unit
+    set:
+      resources.limits.memory: 512MB
+    asserts:
+      - failedTemplate: { errorPattern: "is not a memory quantity" }
+  - it: uses one request timeout everywhere
+    set:
+      requestTimeoutSeconds: 17
+    asserts:
+      - matchRegex: { path: "data['fpm.conf']", pattern: "process_control_timeout = 17s" }
+      - matchRegex: { path: "data['fpm.conf']", pattern: "request_terminate_timeout = 17s" }
+      - matchRegex: { path: "data['site.conf']", pattern: "fastcgi_read_timeout 17s;" }
+      - matchRegex: { path: "data['nginx.conf']", pattern: "worker_shutdown_timeout 17s;" }
+  - it: replaces the server block but keeps the probes
+    set:
+      nginx.config: "server { listen 8080; return 204; }"
+    asserts:
+      - equal: { path: "data['site.conf']", value: "server { listen 8080; return 204; }\n" }
+      - matchRegex: { path: "data['probes.conf']", pattern: "location = /livez" }

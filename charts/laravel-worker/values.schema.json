@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Values of the chart laravel-worker",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": {"type": "string"},
+        "tag": {"type": "string", "description": "Quote it: 1.10 without quotes is the number 1.1"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {"type": "array", "items": {"type": "object"}},
+    "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+    "queues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "[A-Za-z0-9]", "maxLength": 60},
+          "replicas": {"type": "integer", "minimum": 0},
+          "args": {"type": "array", "items": {"type": "string"}},
+          "resources": {"type": "object"}
+        },
+        "required": ["name"]
+      }
+    },
+    "replicaCount": {"type": "integer", "minimum": 0},
+    "terminationGracePeriodSeconds": {"type": ["integer", "null"], "minimum": 1},
+    "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "envFromSecret": {"type": "object", "additionalProperties": {"type": "string"}},
+    "resources": {"type": "object"},
+    "podSecurityContext": {"type": "object"},
+    "volumes": {"type": "array", "items": {"type": "object"}},
+    "volumeMounts": {"type": "array", "items": {"type": "object"}},
+    "fullnameOverride": {"type": "string"},
+    "serviceAccountName": {"type": "string"},
+    "podAnnotations": {"type": "object", "additionalProperties": {"type": "string"}},
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array", "items": {"type": "object"}},
+    "affinity": {"type": "object"},
+    "common": {"type": "object"},
+    "global": {"type": "object"}
+  }
+}
