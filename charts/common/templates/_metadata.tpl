@@ -14,9 +14,14 @@ app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/* A tag may carry a digest, 1.0.0@sha256:..., which is no valid label. */}}
+{{- define "common.version" -}}
+{{ regexReplaceAll "@.*" .Values.image.tag "" | trunc 63 | trimAll "-_." | quote }}
+{{- end -}}
+
 {{- define "common.labels" -}}
 {{ include "common.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.image.tag | trunc 63 | trimAll "-_." | quote }}
+app.kubernetes.io/version: {{ include "common.version" . }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end -}}
@@ -24,7 +29,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | 
 {{/* Without the chart version, so that an upgrade of the chart alone restarts nothing. */}}
 {{- define "common.podLabels" -}}
 {{ include "common.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.image.tag | trunc 63 | trimAll "-_." | quote }}
+app.kubernetes.io/version: {{ include "common.version" . }}
 {{- end -}}
 
 {{- define "common.image" -}}

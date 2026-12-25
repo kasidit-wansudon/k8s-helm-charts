@@ -20,7 +20,8 @@ replicaCount: 1
 
 # How long a worker that was told to stop may go on with its current job. Null:
 # the --timeout of its command plus ten seconds. A shorter time is refused,
-# because Kubernetes would kill the job half done.
+# because Kubernetes would kill the job half done. Set it if command is something
+# else than queue:work: Horizon has its timeouts in config/horizon.php.
 terminationGracePeriodSeconds: null
 
 env: {}

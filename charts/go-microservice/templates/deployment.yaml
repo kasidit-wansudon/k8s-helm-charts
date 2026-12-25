@@ -1,7 +1,7 @@
 {{- $port := .Values.service.targetPort | default .Values.service.port | int }}
 {{- $env := include "common.env" . | trim }}
 {{- $memory := (.Values.resources.limits | default dict).memory }}
-{{- if and $memory .Values.gomemlimitPercent (not (hasKey .Values.env "GOMEMLIMIT")) }}
+{{- if and $memory .Values.gomemlimitPercent (not (or (hasKey .Values.env "GOMEMLIMIT") (hasKey .Values.envFromSecret "GOMEMLIMIT"))) }}
 {{- $bytes := div (mul (include "common.bytes" $memory) (int .Values.gomemlimitPercent)) 100 }}
 {{- $env = printf "- name: GOMEMLIMIT\n  value: %q\n%s" (toString $bytes) $env | trim }}
 {{- end }}

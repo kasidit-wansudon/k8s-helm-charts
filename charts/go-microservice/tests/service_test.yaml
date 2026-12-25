@@ -17,6 +17,12 @@ tests:
       env: { GOMEMLIMIT: "off" }
     asserts:
       - equal: { path: "spec.template.spec.containers[0].env", value: [{ name: GOMEMLIMIT, value: "off" }] }
+  - it: does not set it a second time next to a secret
+    template: deployment.yaml
+    set:
+      envFromSecret: { GOMEMLIMIT: tuning/limit }
+    asserts:
+      - lengthEqual: { path: "spec.template.spec.containers[0].env", count: 1 }
   - it: has nothing to tell without a limit
     template: deployment.yaml
     set:
@@ -58,6 +64,12 @@ tests:
     asserts:
       - equal: { path: "spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds", value: 8 }
       - equal: { path: spec.template.spec.terminationGracePeriodSeconds, value: 28 }
+  - it: runs without root, without writing to its image and without an API token
+    template: deployment.yaml
+    asserts:
+      - equal: { path: spec.template.spec.securityContext.runAsNonRoot, value: true }
+      - equal: { path: "spec.template.spec.containers[0].securityContext", value: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } } }
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
   - it: hands out an API token only with an account
     template: deployment.yaml
     set:

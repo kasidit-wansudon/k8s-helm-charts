@@ -29,6 +29,14 @@ tests:
         documentIndex: 1
       - equal: { path: "spec.selector.matchLabels['app.kubernetes.io/component']", value: emails-eu-default }
         documentIndex: 1
+  - it: gives a queue its own resources
+    set:
+      queues: [{ name: high }, { name: exports, resources: { limits: { memory: 1Gi } } }]
+    asserts:
+      - equal: { path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi }
+        documentIndex: 0
+      - equal: { path: "spec.template.spec.containers[0].resources", value: { limits: { memory: 1Gi } } }
+        documentIndex: 1
   - it: refuses two queues that end up with one name
     set:
       queues: [{ name: a_b }, { name: a-b }]
@@ -87,6 +95,11 @@ tests:
     set:
       command: [php, artisan, queue:work, "--queue=low"]
       queues: [{ name: high }]
+    asserts:
+      - failedTemplate: { errorPattern: "no --queue" }
+  - it: refuses another queue in the arguments of a queue
+    set:
+      queues: [{ name: high, args: ["--queue=low"] }]
     asserts:
       - failedTemplate: { errorPattern: "no --queue" }
   - it: refuses a tag that YAML has read as a number

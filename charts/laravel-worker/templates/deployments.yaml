@@ -4,8 +4,8 @@
 {{- $name := include "common.fullname" $ }}
 {{- $slug := "" }}
 {{- if $queue.name }}
-{{- if or (not (has "queue:work" $command)) (contains "--queue" (join " " $command)) }}
-{{- fail "with queues, command must contain queue:work as an item of its own and no --queue: the chart adds it" }}
+{{- if or (not (has "queue:work" $command)) (contains "--queue" (join " " (concat $command ($queue.args | default list)))) }}
+{{- fail "with queues, command must contain queue:work as an item of its own, and no --queue in it or in args: the chart adds it" }}
 {{- end }}
 {{- $slug = include "laravel-worker.slug" $queue.name }}
 {{- if hasKey $seen $slug }}
