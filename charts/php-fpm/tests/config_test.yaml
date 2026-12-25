@@ -42,6 +42,7 @@ tests:
     asserts:
       - matchRegex: { path: "data['fpm.conf']", pattern: "process_control_timeout = 17s" }
       - matchRegex: { path: "data['fpm.conf']", pattern: "request_terminate_timeout = 17s" }
+      - matchRegex: { path: "data['fpm.conf']", pattern: "max_execution_time. = 17\n" }
       - matchRegex: { path: "data['site.conf']", pattern: "fastcgi_read_timeout 17s;" }
       - matchRegex: { path: "data['nginx.conf']", pattern: "worker_shutdown_timeout 17s;" }
   - it: replaces the server block but keeps the probes

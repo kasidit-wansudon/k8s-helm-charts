@@ -14,9 +14,6 @@
 {{- end -}}
 {{- end -}}
 
-{{/* How long PHP-FPM outlives nginx, so that nginx can hand over its last requests. */}}
-{{- define "php-fpm.handover" -}}2{{- end -}}
-
 {{- define "php-fpm.server" -}}
 server {
     listen {{ .Values.nginx.port }};

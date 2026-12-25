@@ -61,7 +61,7 @@
           "not": {"enum": [8081, 9000, 9001]},
           "description": "nginx does not run as root, so nothing below 1024. 8081, 9000 and 9001 are taken inside the pod."
         },
-        "maxBodySize": {"type": "string"},
+        "maxBodySize": {"type": "string", "pattern": "^[0-9]+[kKmMgG]?$"},
         "config": {"type": "string"},
         "resources": {"type": "object"}
       }

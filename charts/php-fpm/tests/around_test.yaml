@@ -54,6 +54,7 @@ tests:
     asserts:
       - lengthEqual: { path: spec.rules, count: 2 }
       - equal: { path: "spec.rules[1].http.paths[0].backend.service", value: { name: RELEASE-NAME-php-fpm, port: { name: http } } }
+      - equal: { path: spec.ingressClassName, value: nginx }
       - equal: { path: "spec.tls[0].hosts", value: [a.example.com, b.example.com] }
   - it: refuses an ingress for every name
     template: ingress.yaml
@@ -73,3 +74,9 @@ tests:
       nginx.port: 9000
     asserts:
       - failedTemplate: { errorPattern: "nginx/port" }
+  - it: refuses a body size that nginx or PHP would misread
+    template: service.yaml
+    set:
+      nginx.maxBodySize: 20MB
+    asserts:
+      - failedTemplate: { errorPattern: "maxBodySize" }

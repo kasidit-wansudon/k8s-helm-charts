@@ -6,6 +6,7 @@ Needs helm, nginx and PHP-FPM 8.0 or newer (PHP_FPM=/path/to/php-fpm).
 Uses four ports from BASE_PORT (18080) on.
 """
 import concurrent.futures as futures
+import json
 import os
 import re
 import signal
@@ -25,6 +26,7 @@ BASE = int(os.environ.get("BASE_PORT", "18080"))
 SITE, PROBES, FPM, STATUS = range(BASE, BASE + 4)
 
 INDEX = """<?php
+if (isset($_POST['text'])) { echo strlen($_POST['text']); exit; }
 if (isset($_GET['sleep'])) { echo 'begin '; sleep((int) $_GET['sleep']); echo 'end'; exit; }
 echo $_SERVER['SCRIPT_NAME'], ' ', $_SERVER['REQUEST_URI'], ' ', json_encode($_GET);
 """
@@ -40,21 +42,25 @@ pm.max_spare_servers = 3
 """
 
 
-def render(**values):
-    args = [HELM, "template", "t", str(CHART), "--show-only", "templates/configmap.yaml",
+def template(name, **values):
+    args = [HELM, "template", "t", str(CHART), "--show-only", f"templates/{name}.yaml",
             "--set-string", "image.repository=app,image.tag=1"]
     for key, value in values.items():
         args += ["--set", f"{key.replace('__', '.')}={value}"]
-    text = subprocess.run(args, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+
+
+def render(**values):
+    text = template("configmap", **values)
     files = {}
     for name, body in re.findall(r"^  ([\w.]+): \|\n((?:    .*\n|\s*\n)+)", text, re.M):
         files[name] = re.sub(r"^    ", "", body, flags=re.M)
     return files
 
 
-def get(path, port=SITE, timeout=20):
+def get(path, port=SITE, timeout=20, body=None):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", body, timeout=timeout) as r:
             return r.status, r.read().decode()
     except urllib.error.HTTPError as e:
         with e:
@@ -110,6 +116,15 @@ class Pod:
         self.close()
         raise RuntimeError(f"nothing listens on port {port}\n{logs}")
 
+    def stop(self):
+        """What the kubelet does after the delay: SIGQUIT to nginx, and to PHP-FPM when its hook has ended."""
+        hook = json.loads(re.search(r"preStop:\s+exec:\s+command: (\[.*\])", template("deployment"))[1])
+        hook[-1] = hook[-1].replace("/run/nginx/", f"{self.tmp.name}/")
+        waiting = subprocess.Popen(hook)
+        self.nginx.send_signal(signal.SIGQUIT)
+        waiting.wait(timeout=20)
+        self.fpm.send_signal(signal.SIGQUIT)
+
     def close(self):
         for process in (self.nginx, self.fpm):
             if process.poll() is None:
@@ -143,6 +158,25 @@ class PodTest(unittest.TestCase):
             with self.subTest(path):
                 self.assertEqual(get(path), (200, f"/index.php {path} []"))
 
+    def test_body_size_is_one_limit(self):
+        self.pod(nginx__maxBodySize="9m")
+        self.assertEqual(get("/", body=b"text=" + b"x" * 9_000_000), (200, "9000000"))
+        # nginx answers without reading the rest, so the client may see a broken pipe instead.
+        try:
+            self.assertEqual(get("/", body=b"text=" + b"x" * 10_000_000)[0], 413)
+        except (urllib.error.URLError, ConnectionError):
+            pass
+
+    def test_probe_port_does_not_show_requests(self):
+        self.pod()
+        self.assertNotIn("request URI", get("/livez?full", PROBES)[1])
+
+    def test_new_configuration_means_new_pods(self):
+        before, same, after = (re.search(r"checksum/config: (\w+)", template("deployment", fpm__maxRequests=n))[1]
+                               for n in (500, 500, 501))
+        self.assertEqual(before, same)
+        self.assertNotEqual(before, after)
+
     def test_number_of_processes(self):
         self.pod(resources__limits__memory="256Mi")
         children = int(re.search(r"^total processes:\s+(\d+)", get("/livez", PROBES)[1], re.M)[1])
@@ -160,18 +194,18 @@ class PodTest(unittest.TestCase):
             self.assertEqual([f.result() for f in slow], [(200, "begin end")] * 2)
         self.assertEqual(get("/readyz", PROBES), (200, "pong"))
 
-    def test_running_request_survives_the_stop(self):
-        pod = self.pod()
+    def test_accepted_requests_survive_the_stop(self):
+        # One process and three requests: two are accepted, but still wait for PHP.
+        pod = self.pod(fpm__maxChildren=1)
         with futures.ThreadPoolExecutor() as pool:
-            slow = pool.submit(get, "/?sleep=4")
+            slow = [pool.submit(get, "/?sleep=2") for _ in range(3)]
             time.sleep(0.5)
-            # As in the pod: nginx first, PHP-FPM two seconds later, both SIGQUIT.
-            pod.nginx.send_signal(signal.SIGQUIT)
-            time.sleep(2)
-            pod.fpm.send_signal(signal.SIGQUIT)
+            stop = pool.submit(pod.stop)
+            time.sleep(0.5)
             with self.assertRaises(OSError):
                 get("/", timeout=1)
-            self.assertEqual(slow.result(), (200, "begin end"))
+            self.assertEqual([f.result() for f in slow], [(200, "begin end")] * 3)
+            stop.result()
         self.assertEqual(pod.nginx.wait(timeout=5), 0)
         self.assertEqual(pod.fpm.wait(timeout=5), 0)
 
@@ -182,6 +216,7 @@ class PodTest(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 5)
         # Its process is free again, not still asleep.
         self.assertEqual(get("/")[0], 200)
+        self.assertLess(time.monotonic() - start, 10)
 
 
 if __name__ == "__main__":

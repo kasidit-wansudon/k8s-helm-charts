@@ -9,11 +9,55 @@ tests:
       requestTimeoutSeconds: 120
       shutdownDelaySeconds: 10
     asserts:
-      # nginx stops first and PHP-FPM two seconds later. Then a request may
-      # still take 120 seconds, and five are left.
+      # Until nginx stops, then what a request may still take, and five to spare.
+      # That PHP-FPM waits for nginx is tested in tests/php_runtime.py.
       - equal: { path: "spec.template.spec.containers[?(@.name=='nginx')].lifecycle.preStop.sleep.seconds", value: 10 }
-      - equal: { path: "spec.template.spec.containers[?(@.name=='app')].lifecycle.preStop.sleep.seconds", value: 12 }
-      - equal: { path: spec.template.spec.terminationGracePeriodSeconds, value: 137 }
+      - equal: { path: spec.template.spec.terminationGracePeriodSeconds, value: 135 }
+  - it: puts every file where its reader looks for it
+    template: deployment.yaml
+    set:
+      documentRoot: /app/web
+      fpm.configPath: /etc/php/zzz.conf
+    asserts:
+      - equal: { path: "spec.template.spec.initContainers[0].command", value: [cp, -R, /app/web/., /public/] }
+      - equal: { path: "spec.template.spec.initContainers[0].volumeMounts", value: [{ name: public, mountPath: /public }] }
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='nginx')].volumeMounts
+          value:
+            - { name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true }
+            - { name: config, mountPath: /etc/nginx/conf.d/default.conf, subPath: site.conf, readOnly: true }
+            - { name: config, mountPath: /etc/nginx/conf.d/probes.conf, subPath: probes.conf, readOnly: true }
+            - { name: public, mountPath: /app/web, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      # The second one shows PHP the pid file of nginx, for its stop hook.
+      - equal:
+          path: spec.template.spec.containers[?(@.name=='app')].volumeMounts
+          value:
+            - { name: config, mountPath: /etc/php/zzz.conf, subPath: fpm.conf, readOnly: true }
+            - { name: tmp, mountPath: /run/nginx, readOnly: true }
+  - it: runs without root and without an API token
+    template: deployment.yaml
+    asserts:
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
+      - equal: { path: spec.template.spec.securityContext.runAsNonRoot, value: true }
+      - equal: { path: "spec.template.spec.containers[?(@.name=='app')].securityContext", value: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } } }
+      - equal: { path: "spec.template.spec.containers[?(@.name=='nginx')].securityContext.readOnlyRootFilesystem", value: true }
+      - equal: { path: "spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem", value: true }
+  - it: restarts a dead PHP-FPM without the long wait of a stopping pod
+    template: deployment.yaml
+    asserts:
+      - equal: { path: "spec.template.spec.containers[?(@.name=='app')].livenessProbe.terminationGracePeriodSeconds", value: 10 }
+  - it: starts nginx before the container whose probes go through it
+    template: deployment.yaml
+    asserts:
+      - equal: { path: "spec.template.spec.containers[0].name", value: nginx }
+  - it: accepts a tag with a digest
+    template: deployment.yaml
+    set:
+      image.tag: "1.0.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    asserts:
+      - equal: { path: "spec.template.metadata.labels['app.kubernetes.io/version']", value: "1.0.0" }
+      - matchRegex: { path: "spec.template.spec.containers[?(@.name=='app')].image", pattern: "app:1.0.0@sha256:0123" }
   - it: leaves the number of pods to the autoscaler
     template: deployment.yaml
     set:
@@ -33,7 +77,7 @@ tests:
       envFromSecret: { DB_PASSWORD: mysql-secret/password }
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].env
+          path: spec.template.spec.containers[?(@.name=='app')].env
           value:
             - { name: DEBUG, value: "false" }
             - { name: MAX_UPLOAD, value: "1000000" }
@@ -52,10 +96,6 @@ tests:
       envFromSecret: { APP_KEY: laravel-secret/ }
     asserts:
       - failedTemplate: { errorPattern: "envFromSecret.APP_KEY must be secret-name/key" }
-  - it: starts new pods when the configuration changes
-    template: deployment.yaml
-    asserts:
-      - matchRegex: { path: "spec.template.metadata.annotations['checksum/config']", pattern: "^[0-9a-f]{64}$" }
   - it: keeps the selector free of everything that changes
     template: deployment.yaml
     asserts:

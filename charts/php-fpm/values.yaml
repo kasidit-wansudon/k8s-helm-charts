@@ -1,5 +1,5 @@
-# Your application on top of an official php:8.x-fpm image (8.0 or newer). The document root is
-# expected in the image, nothing is mounted over it.
+# Your application on top of an official php:8.x-fpm image (8.0 or newer).
+# The document root is expected in the image, nothing is mounted over it.
 image:
   repository: ""
   tag: ""
@@ -57,6 +57,7 @@ nginx:
     tag: 1.30.6-alpine
     pullPolicy: IfNotPresent
   port: 8080
+  # The largest request body, for nginx and for PHP.
   maxBodySize: 20m
   # Replaces the whole server block. It must listen on nginx.port and pass PHP
   # to 127.0.0.1:9000.
@@ -69,7 +70,7 @@ nginx:
       memory: 64Mi
 
 # Port 8081 is for the kubelet only, the Service does not publish it.
-#   /livez   the PHP-FPM master answers, also while every process is busy
+#   /livez   PHP-FPM answers from a process of its own, also while all others are busy
 #   /readyz  a free PHP process answers
 # An overloaded pod gets no new requests, but it is not restarted. You can point
 # the readinessProbe at a page of your application (port 8080); leave the
@@ -80,6 +81,9 @@ livenessProbe:
     port: 8081
   periodSeconds: 10
   timeoutSeconds: 3
+  # When only the php container is restarted, nginx stays, and the wait for the
+  # end of nginx must not take as long as at the stop of a pod.
+  terminationGracePeriodSeconds: 10
 readinessProbe:
   httpGet:
     path: /readyz

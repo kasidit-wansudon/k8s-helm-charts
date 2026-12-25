@@ -7,7 +7,8 @@ metadata:
 data:
   fpm.conf: |
     [global]
-    ; Without this a stop kills the PHP processes in the middle of a request.
+    ; At a stop PHP processes may finish their request. Normally none is left then,
+    ; but this also holds if the stop hook could not run.
     process_control_timeout = {{ .Values.requestTimeoutSeconds }}s
 
     [www]
@@ -22,6 +23,10 @@ data:
     pm.status_path = /fpm-status
     pm.status_listen = 127.0.0.1:9001
     clear_env = no
+    ; PHP has limits of its own (30s, 8M and 2M by default), which would win.
+    php_value[max_execution_time] = {{ .Values.requestTimeoutSeconds }}
+    php_value[post_max_size] = {{ .Values.nginx.maxBodySize }}
+    php_value[upload_max_filesize] = {{ .Values.nginx.maxBodySize }}
 
   nginx.conf: |
     # "auto" would start one worker per core of the node, not of the pod.
