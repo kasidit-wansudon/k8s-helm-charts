@@ -1,167 +1,107 @@
 # k8s-helm-charts
 
-Production Helm charts for deploying PHP-FPM apps, Go microservices, and Laravel queue workers on Kubernetes. Includes HPA, ConfigMap, and Secret management.
+Three Helm charts for the usual parts of a PHP and Go backend. Each one takes care of the details that hurt in production and are rarely in a first chart: how a pod stops, how much memory it may use, and what a failed probe should do.
 
-[![Helm](https://img.shields.io/badge/Helm-3-blue)](https://helm.sh)
-[![Kubernetes](https://img.shields.io/badge/Kubernetes-1.28+-green)](https://kubernetes.io)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+| Chart | Runs |
+|---|---|
+| [`charts/php-fpm`](charts/php-fpm/values.yaml) | A PHP application: PHP-FPM and nginx in one pod, Service, optional autoscaler and Ingress |
+| [`charts/go-microservice`](charts/go-microservice/values.yaml) | A Go program with a Service and an optional autoscaler |
+| [`charts/laravel-worker`](charts/laravel-worker/values.yaml) | `queue:work`, one Deployment per queue |
 
-## Charts
+Works with Helm 3 and 4. Needs Kubernetes 1.30 or newer.
 
-| Chart | Description |
-|-------|-------------|
-| `charts/php-fpm` | PHP 8.x app + Nginx sidecar |
-| `charts/go-microservice` | Go binary service |
-| `charts/laravel-worker` | Laravel queue:work pods |
+## Quick start
 
-## Quick Start
+The charts are not in a chart repository; you install them from a clone.
 
 ```bash
-# Add repo
-helm repo add kasidit https://kasidit-wansudon.github.io/k8s-helm-charts
+git clone https://github.com/kasidit-wansudon/k8s-helm-charts
+cd k8s-helm-charts
+make deps     # puts the shared templates of charts/common into each chart
 
-# Install PHP-FPM app
-helm install my-app kasidit/php-fpm \
-  --namespace production \
-  --values laravel-app-values.yaml
+# Look at the result first ...
+helm template my-app charts/php-fpm -f examples/laravel-app-values.yaml
 
-# Install Go microservice
-helm install my-service kasidit/go-microservice \
-  --namespace production \
-  --values go-api-values.yaml
+# ... then install it
+helm install my-app    charts/php-fpm         -n production -f examples/laravel-app-values.yaml
+helm install my-api    charts/go-microservice -n production -f examples/go-api-values.yaml
+helm install my-worker charts/laravel-worker  -n production -f examples/worker-values.yaml
 ```
 
-## PHP-FPM Chart values.yaml
+The image names in `examples/` are placeholders, and the secrets named there must exist. A misspelled value is an error, not silently ignored.
+
+## Configuration and secrets
 
 ```yaml
-# laravel-app-values.yaml
-replicaCount: 2
-
-image:
-  repository: my-registry/my-laravel-app
-  tag: "1.0.0"
-  pullPolicy: IfNotPresent
-
-service:
-  port: 80
-
-nginx:
-  enabled: true
-  config: |
-    server {
-      listen 80;
-      root /var/www/html/public;
-      index index.php;
-      location ~ \.php$ {
-        fastcgi_pass 127.0.0.1:9000;
-        fastcgi_index index.php;
-      }
-    }
-
 env:
   APP_ENV: production
-  DB_HOST: mysql-service
-  DB_DATABASE: myapp
-
 envFromSecret:
-  DB_PASSWORD: mysql-secret/password
-  APP_KEY: laravel-secret/app-key
-
-hpa:
-  enabled: true
-  minReplicas: 2
-  maxReplicas: 10
-  targetCPUUtilizationPercentage: 70
-
-resources:
-  requests:
-    cpu: "250m"
-    memory: "256Mi"
-  limits:
-    cpu: "1000m"
-    memory: "512Mi"
-
-livenessProbe:
-  httpGet:
-    path: /health
-    port: 80
-  initialDelaySeconds: 30
-
-readinessProbe:
-  httpGet:
-    path: /health
-    port: 80
-  initialDelaySeconds: 10
+  DB_PASSWORD: mysql-secret/password   # secret name / key
 ```
 
-## Go Microservice values.yaml
+The charts only refer to secrets. They never create one from a value, because Helm keeps all values in the cluster and they tend to end up in git.
+
+## php-fpm
+
+The image is your application on top of an official `php:8.x-fpm` image, with the document root in `/var/www/html/public`. An init container copies that directory for nginx.
+
+- **Processes fit the memory.** `pm.max_children` is the memory limit, less 64Mi, divided by `fpm.workerMemory`. With the example's 512Mi that is 7. Measure what one of your processes needs and set it.
+- **One timeout.** `requestTimeoutSeconds` is the limit in nginx, the limit in PHP-FPM and the time a stopping pod gets, so a request that was accepted can finish during a rollout.
+- **Stopping in order.** The pod serves on for `shutdownDelaySeconds`, until every node knows that it is going. Then nginx stops, and PHP-FPM two seconds later.
+- **Overload is no reason for a restart.** `/livez` is answered by PHP-FPM apart from the application's processes, `/readyz` by one of them. If all are busy, the pod gets no new requests, but it is not killed on top. Both are on port 8081, which the Service does not publish.
+- **nginx** sends unknown paths to `index.php`, runs only `.php` files that exist and hides dot files. `nginx.config` replaces the server block.
+
+## go-microservice
+
+- `GOMEMLIMIT` is set to 90% of the memory limit, so the garbage collector works harder before the kernel kills the process.
+- The kubelet does the waiting before the stop, so it also works in a distroless image without a shell. The program then gets SIGTERM and `shutdownTimeoutSeconds`.
+- Read-only file system, no root, no API token.
+
+Both probes ask `/healthz` by default.
+
+## laravel-worker
 
 ```yaml
-# go-api-values.yaml
-replicaCount: 3
-
-image:
-  repository: my-registry/my-go-service
-  tag: "1.0.0"
-
-service:
-  port: 8080
-
-hpa:
-  enabled: true
-  minReplicas: 2
-  maxReplicas: 20
-  targetCPUUtilizationPercentage: 60
-
-resources:
-  requests:
-    cpu: "100m"
-    memory: "64Mi"
-  limits:
-    cpu: "500m"
-    memory: "256Mi"
-```
-
-## Laravel Worker Chart
-
-```yaml
-# Laravel queue worker (no HTTP service needed)
-replicaCount: 2
-command: ["php", "artisan", "queue:work", "--tries=3", "--timeout=90"]
-
+command: ["php", "artisan", "queue:work", "--tries=3", "--timeout=90", "--max-time=3600"]
 queues:
   - name: high
     replicas: 2
-  - name: default
-    replicas: 2
-  - name: low
+  - name: exports
     replicas: 1
+    args: ["--timeout=900"]
 ```
 
-## Template Structure
+A stopping worker finishes its job first. The chart reads the timeout from the command and gives the pod ten seconds more: 100 for `high`, 910 for `exports`. A `terminationGracePeriodSeconds` that would kill a job is refused.
 
-```
-k8s-helm-charts/
-├── charts/
-│   ├── php-fpm/
-│   │   ├── Chart.yaml
-│   │   ├── values.yaml
-│   │   └── templates/
-│   │       ├── deployment.yaml
-│   │       ├── service.yaml
-│   │       ├── configmap.yaml
-│   │       ├── hpa.yaml
-│   │       └── ingress.yaml
-│   ├── go-microservice/
-│   └── laravel-worker/
-└── examples/
+Two things are up to you: the image needs the `pcntl` extension, and `retry_after` in `config/queue.php` must be longer than the longest `--timeout`, or a job is handed out twice.
+
+## Limits
+
+- Files that the application writes into the document root are not visible to nginx, and `public/storage` is a dead link there. Keep uploads in object storage.
+- The autoscalers look at CPU only. Workers have none: CPU says little about a queue. [KEDA](https://keda.sh) can scale them by queue length.
+- Switching `hpa.enabled` on for a running release drops it to one pod until the autoscaler acts.
+- No jobs for database migrations, no network policies.
+- **Not tested:** a cluster with nodes. The tests below cover the rendered objects and the nginx and PHP-FPM configuration, but no pod has been started from these charts and the init container has not run.
+
+## Tests
+
+```bash
+make test      # helm lint, and unit tests with the helm-unittest plugin
+make runtime   # the rendered configuration in a real nginx and PHP-FPM
+make api       # all charts against a real Kubernetes API server
 ```
 
-## Related Projects
+`make test` needs the [helm-unittest](https://github.com/helm-unittest/helm-unittest) plugin.
+
+`make runtime` starts nginx and PHP-FPM 8 from your machine, without containers. It checks routing, that a file with PHP code in it is not run by `/photo.jpg/x.php`, that a fully busy pod is alive but not ready, that a running request survives the stop, and that one over the limit is cut off.
+
+`make api` needs `ASSETS`, a directory with `etcd`, `kube-apiserver` and `kubectl` as in the [envtest archives](https://github.com/kubernetes-sigs/controller-tools/releases). It starts them for a few seconds and sends everything as a dry run. It does not touch your own clusters.
+
+## Related projects
 
 - [docker-compose-lib](https://github.com/kasidit-wansudon/docker-compose-lib)
 - [ci-pipeline-templates](https://github.com/kasidit-wansudon/ci-pipeline-templates)
 
 ## License
 
-MIT
+[MIT](LICENSE)
